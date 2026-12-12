@@ -1,0 +1,10 @@
+[package]
+name = "vodka-race-first-patch"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+anyhow = "1"
+sha2 = "0.10.9"
+vicerpf-core = { git = "https://github.com/0x000NULL/vicerpf.git", rev = "144a3d80cf8a8468e50ae70cc5b759322af81def" }
+zopfli = "=0.8.4"
