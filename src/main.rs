@@ -1,3 +1,5 @@
+mod challenges;
+
 use std::{
     env,
     fs::{self, OpenOptions},
@@ -19,7 +21,8 @@ use vicerpf_core::{
 const TITLE_SHA: &str = "e95020b2fa4a721db3df59fdecf75621730ac559d8835252f6c3b658d5a08993";
 const ARCHIVE_SHA: &str = "fb30232fd94ccfdb2b85bb8deae860b7c449348f2b4a8c38d9395de1ad00b8fb";
 const SCRIPT_SHA: &str = "ff0a66f1fed12808290be5e3cc0573a7bd8f15f9083ed73a47a3a892e3ad7676";
-const PATCHED_SHA: &str = "e9ea17a92d069204908b0e5219e6aeb4c39a3f0353a747955e54cfb92c35cba2";
+const PAYOUT_PATCH_SHA: &str = "e9ea17a92d069204908b0e5219e6aeb4c39a3f0353a747955e54cfb92c35cba2";
+const FULL_PATCH_SHA: &str = "6f82fe386ae07e3c2da874d0b3283da363a7dcfa81c44ec9696f42fe135e8af7";
 const NESTED_ARCHIVE: u64 = 0x6f50e302767e8a04;
 const SCRIPT_ENTRY: u64 = 0x7ccf416188a4bc1f;
 const SCRIPT_HASH: u32 = 0x9edaab12;
@@ -80,7 +83,7 @@ fn race_entry(archive: &Archive) -> Result<&Entry> {
         .context("Missing shared race script")
 }
 
-fn first_place(mut body: Vec<u8>) -> Result<Vec<u8>> {
+fn patch_script(mut body: Vec<u8>, payout_only: bool) -> Result<Vec<u8>> {
     verify_hash(&body, SCRIPT_SHA, "race script")?;
     for (offset, old) in COMPLETED {
         let start = CODE_START + offset;
@@ -88,7 +91,11 @@ fn first_place(mut body: Vec<u8>) -> Result<Vec<u8>> {
             "Unexpected finish instruction at code offset {offset:#x}");
         body[start + 2..start + 6].copy_from_slice(&FIRST);
     }
-    verify_hash(&body, PATCHED_SHA, "patched race script")?;
+    verify_hash(&body, PAYOUT_PATCH_SHA, "payout patch")?;
+    if !payout_only {
+        challenges::apply(&mut body[CODE_START..]);
+        verify_hash(&body, FULL_PATCH_SHA, "payout and challenges patch")?;
+    }
     Ok(body)
 }
 
@@ -98,13 +105,22 @@ fn fitted_zlib(body: &[u8], stored: usize) -> Result<Vec<u8>> {
     let mut compressed = Vec::new();
     zopfli::compress(options, zopfli::Format::Zlib, Cursor::new(body), &mut compressed)?;
     let gap = stored.checked_sub(compressed.len()).context("Patched stream does not fit")?;
-    ensure!(gap % 5 == 0, "Patched stream cannot reach the original length");
+    // Empty non-final DEFLATE blocks preserve the decoded bytes and their
+    // checksum. A fixed-Huffman block followed by a stored block adds six
+    // bytes and ends on a byte boundary. A stored block alone adds five.
+    let alignment: &[u8] = match gap % 5 {
+        0 => &[],
+        1 => &[0x02, 0x00, 0x00, 0x00, 0xff, 0xff],
+        _ => return Err(anyhow!("Patched stream cannot reach the original length")),
+    };
+    let remaining = gap
+        .checked_sub(alignment.len())
+        .context("Not enough space to align the patched stream")?;
 
-    // Empty non-final DEFLATE blocks pad the stream without changing its
-    // decoded bytes or the Adler-32 trailer. Keep both signed TOCs intact.
     let mut output = Vec::with_capacity(stored);
     output.extend_from_slice(&compressed[..2]);
-    for _ in 0..gap / 5 {
+    output.extend_from_slice(alignment);
+    for _ in 0..remaining / 5 {
         output.extend_from_slice(&[0x00, 0x00, 0x00, 0xff, 0xff]);
     }
     output.extend_from_slice(&compressed[2..]);
@@ -112,11 +128,12 @@ fn fitted_zlib(body: &[u8], stored: usize) -> Result<Vec<u8>> {
 }
 
 fn main() -> Result<()> {
-    let mut args = env::args_os().skip(1);
+    let mut args = env::args_os().skip(1).peekable();
+    let payout_only = args.next_if(|arg| arg == "--payout-only").is_some();
     let game = args.next().map(PathBuf::from);
     let output = args.next().map(PathBuf::from);
     let (Some(game), Some(output), None) = (game, output, args.next()) else {
-        return Err(anyhow!("Usage: vodka-race-first-patch <game directory> <new output .rpf>"));
+        return Err(anyhow!("Usage: vodka-race-first-patch [--payout-only] <game directory> <new output .rpf>"));
     };
     ensure!(!output.exists(), "Output already exists: {}", output.display());
 
@@ -135,7 +152,7 @@ fn main() -> Result<()> {
     let [chunk] = entry.chunks.as_slice() else { return Err(anyhow!("Unexpected race script chunk count")); };
     ensure!((chunk.codec, chunk.stored, chunk.pad, chunk.size) == (3, 880_363, 5, 2_949_120),
         "Unexpected race script chunk layout");
-    let patched = first_place(inner.read(&exe, entry)?)?;
+    let patched = patch_script(inner.read(&exe, entry)?, payout_only)?;
     let zlib = fitted_zlib(&patched, chunk.stored as usize)?;
 
     let mut raw = inner.read_raw(entry)?;

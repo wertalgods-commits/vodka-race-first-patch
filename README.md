@@ -1,24 +1,29 @@
-# VODKA RaceFirst patch
+# VODKA Race First
 
-A small offline single-player patch for the Xbox Series GTA VI 1.0.2.1 build tested under VODKA 0.6.3. The tool builds a separate `story000_script.rpf` from a local game installation. This repository contains source code only.
+An offline story-mode patch for GTA VI Xbox Series build 1.0.2.1, tested under VODKA 0.6.3. The tool builds a separate `story000_script.rpf` from your local game files. This repository distributes the generator source.
 
-## What v0.1 does
+## Race payouts and challenge records
 
-The shared race script sends the first-place outcome to its prize calculation when it would normally send second, third, or an unplaced finish. Failure and DNF follow their original branches. Coverage is limited to races that use this shared handler.
+- **Race payouts.** The shared race handler sends the first-place outcome to the prize calculation for completed second, third, and unplaced finishes. The standings still display the actual finishing position.
+- **Timed challenges.** An eligible finish through the shared challenge handler records a time 1,000 ms below the previous record for that course, with a floor of 1 ms. The course's gold threshold supplies the starting time when there is no prior record.
+- **Scored challenges.** An eligible finish through the same handler records one point above the previous best score or, for a first record, one point above the gold threshold. Scores cap at the signed 32-bit maximum.
+- **Medals.** The challenge handler records gold alongside the new result. Eligibility checks still gate the update. A missing or nonpositive result is skipped.
 
-The standings and finish display still use the actual finishing position. The test game loaded the modified script and the player reported a payout while the result screen showed their actual place. The amount was not compared against an unmodified run. A recorded win and unlocks have not been verified.
+The generator reproduces the local gameplay-test archive byte for byte. The shared handler was also checked for consecutive records, the first-record thresholds, and ineligible results in a VM instruction simulation. Individual events, unlocks, and payout amounts have not been exhaustively verified in game.
 
 ## Build and apply to a test copy
 
-Install Rust and use a terminal with the C++ build tools available on Windows. Run this from the repository directory, replacing the example paths with your game directory and a new output file.
+Install Rust and use a terminal with the C++ build tools available on Windows. Run from this repository, replacing the example paths with your clean game directory and a new output file.
 
 ```powershell
 cargo run --locked --release -- "D:\Example\Game" "D:\Example\RaceFirst-Test\story000_script.rpf"
 ```
 
-The game directory must contain `game_scarlett_master.exe` and `pack/story000/story000_script.rpf`. The tool accepts only the build hashes it was tested against. It validates the modified script and both signed tables of contents before creating the output, and refuses to overwrite a file.
+Add `--payout-only` before the two paths to generate the original v0.1.0 payout patch.
 
-Place the output at `pack/story000/story000_script.rpf` in a separate test installation. Run VODKA against that directory with a copy of your save. To revert, use your original game directory.
+The clean game directory must contain `game_scarlett_master.exe` and `pack/story000/story000_script.rpf`. The generator checks the input build hashes, verifies both archive tables of contents, and reads back the patched script before creating the output. It requires a new output filename.
+
+Place the result at `pack/story000/story000_script.rpf` in a separate test installation. Run VODKA against that directory with a copy of your save. To revert, use your original game directory and save profile.
 
 ## References
 
